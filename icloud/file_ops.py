@@ -2,6 +2,7 @@ import os
 import shutil
 import zipfile
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Union
 
 from numbers_parser import Document
@@ -39,7 +40,7 @@ def get_numbers_file(service: PyiCloudService):
         with num_file.open(stream=True) as response:
             zip_file_name = num_file.name + '.zip'
             extract_path = 'temp'
-            zip_contents = extract_path + '/' + num_file.name
+            zip_contents = Path(extract_path + "/" + num_file.name)
             with open(zip_file_name, 'wb') as file_out:
                 print('Data retrieved!  Writing to zip file...')
                 file_out.write(response.content)
@@ -49,7 +50,7 @@ def get_numbers_file(service: PyiCloudService):
             print('Deleting zip file...')
             os.remove(zip_file_name)
             print('Compiling uncompressed contents...')
-            shutil.make_archive(num_file.name, 'zip', zip_contents)
+            shutil.make_archive(num_file.name, 'zip', extract_path)
             shutil.move(zip_file_name, numbers_file_name)
             print('Deleting temp zip folder...')
             shutil.rmtree(extract_path)
