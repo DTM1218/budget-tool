@@ -4,21 +4,27 @@ from getpass import getpass
 import click
 import keyring
 
+import pyicloud.exceptions
 from pyicloud import PyiCloudService
 
 service_id = "iCloud-access"
 
 
 def authenticate() -> PyiCloudService:
-    email = keyring.get_password(service_id, service_id)
-    if not email:
-        email = input("Enter E-mail:")
-        keyring.set_password(service_id, service_id, email)
-    password = keyring.get_password(service_id, email)
-    if not password:
-        password = getpass("Enter password:")
-        keyring.set_password(service_id, email, password)
-    api = PyiCloudService(email, password)
+    api = None
+    while api is None:
+        email = keyring.get_password(service_id, service_id)
+        if not email:
+            email = input("Enter E-mail:")
+        password = keyring.get_password(service_id, email)
+        if not password:
+            password = getpass("Enter password:")
+        try:
+            api = PyiCloudService(email, password)
+            keyring.set_password(service_id, service_id, email)
+            keyring.set_password(service_id, email, password)
+        except pyicloud.exceptions.PyiCloudFailedLoginException:
+            api = None
 
     if api.requires_2fa:
         print("Two-factor authentication required.")
