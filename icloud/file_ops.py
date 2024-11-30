@@ -3,7 +3,7 @@ import shutil
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Union
+from typing import Union, Tuple
 
 from numbers_parser import Document
 
@@ -13,7 +13,7 @@ from pyicloud.services.drive import DriveNode
 numbers_file_name = 'budget.numbers'
 
 
-def get_numbers_file(service: PyiCloudService):
+def get_numbers_file(service: PyiCloudService) -> Tuple[Document, str]:
     num_file: Union[DriveNode, None] = None
     # This should fail only if the file doesn't exist
     try:

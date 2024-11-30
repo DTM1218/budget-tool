@@ -1,5 +1,4 @@
 import functools
-import locale
 import re
 import warnings
 from dataclasses import dataclass, field
@@ -8,7 +7,7 @@ from enum import IntEnum, auto
 from typing import List, Dict, Tuple, Union, Optional
 
 from more_itertools import first
-from numbers_parser import Document, Sheet, Table, DateCell, EmptyCell, Cell, NumberCell
+from numbers_parser import Document, Sheet, Table, DateCell, EmptyCell, Cell
 
 
 class Period(IntEnum):
@@ -16,7 +15,6 @@ class Period(IntEnum):
     PER_CHECK = auto()
     FIRST_CHECK = auto()
     SECOND_CHECK = auto()
-    MONTHLY = auto()
     ANNUALLY = auto()
 
 
@@ -25,15 +23,10 @@ str2Period = {
     'per check': Period.PER_CHECK,
     '1st check': Period.FIRST_CHECK,
     '2nd check': Period.SECOND_CHECK,
-    '/mo': Period.MONTHLY,
-    'monthly': Period.MONTHLY,
-    'per month': Period.MONTHLY,
     '/yr': Period.ANNUALLY,
     'annually': Period.ANNUALLY,
     'per year': Period.ANNUALLY,
 }
-# Sets the locale for currency methods
-locale.setlocale(locale.LC_ALL, '')
 
 
 def cell_number(cell: Cell) -> float:
@@ -61,7 +54,7 @@ class Record:
 
     def __str__(self):
         return (f"{self.date.strftime('%b')} {self.date.day}, {self.title}, "
-                f"{locale.currency(self.value)}, {locale.currency(self.total)}")
+                f"{self.value}, {self.total}")
 
     def __repr__(self):
         return str(self)
@@ -80,6 +73,7 @@ class CategoryTable:
     __entries: List[Record] = field(default_factory=list)
 
     def __post_init__(self):
+        empty_rows = []
         for row in self._data.rows()[2:]:
             dateInfo = first((cell.value for cell in row if isinstance(cell, DateCell)), None)
             if not isinstance(row[2], EmptyCell):
@@ -89,6 +83,10 @@ class CategoryTable:
                     value=cell_number(row[2]),
                     prev_total=self.prev_total
                 ))
+            else:
+                empty_rows.append(row)
+        for row in empty_rows:
+            self._data.delete_row(1, self._data.rows().index(row))
 
     def __str__(self):
         name = self.name
@@ -134,6 +132,8 @@ class CategoryTable:
 
     @property
     def expense_period(self):
+        if not self.expense:
+            return Period.OPTIONAL
         return str2Period.get(self.expense.split(cell_money(self._data.cell("D1")), 1)[1].strip())
 
     @property
@@ -148,15 +148,18 @@ class CategoryTable:
         self._data.add_row()
         self.__entries.append(Record(date, title, value, self.prev_total))
         self._data.write(-1, 0, date)
+        self._data.set_cell_formatting(self._data.num_rows - 1, 0, "datetime", date_time_format="M/d")
         self._data.write(-1, 1, title)
-        self._data.write(-1, 2, locale.currency(value))
-        self._data.write(-1, 3, locale.currency(self.__entries[-1].total))
+        self._data.write(-1, 2, value)
+        self._data.set_cell_formatting(self._data.num_rows - 1, 2, "currency", currency_code="USD")
+        self._data.write(-1, 3, self.__entries[-1].total)
+        self._data.set_cell_formatting(self._data.num_rows - 1, 3, "currency", currency_code="USD")
 
 
 @dataclass(frozen=True)
 class LoanTable(CategoryTable):
     def __str__(self):
-        name = f"{self.name} ({locale.currency(self.loan_value)})"
+        name = f"{self.name} ({self.loan_value})"
         if rowCount := len(self.rows):
             name += f" ({rowCount} rows)"
         if self.description:
@@ -227,14 +230,80 @@ class Category:
                 self.__tables[table.name] = CategoryTable(table)
 
 
+@dataclass(order=True, frozen=True)
+class IncomeRecord:
+    """
+        Read-Only records in a table that represent a cell.
+        Only used for interfacing; use the parent table to add new records.
+    """
+    date: datetime
+    title: str
+    value: float
+
+    def __str__(self):
+        return (f"{self.date.strftime('%b')} {self.date.day}, {self.title}, "
+                f"{self.value}")
+
+    def __repr__(self):
+        return str(self)
+
+
 @dataclass(frozen=True)
+class Income:
+    """
+        A table in a budget sheet with helper functions.
+    """
+    _data: Table
+    __entries: List[IncomeRecord] = field(default_factory=list)
+
+    def __post_init__(self):
+        empty_rows = []
+        for row in self._data.rows()[2:]:
+            dateInfo = first((cell.value for cell in row if isinstance(cell, DateCell)), None)
+            if not isinstance(row[0], EmptyCell):
+                self.__entries.append(IncomeRecord(
+                    date=dateInfo,
+                    title=row[1].formatted_value,
+                    value=cell_number(row[2])
+                ))
+            else:
+                empty_rows.append(row)
+        for row in empty_rows:
+            self._data.delete_row(1, self._data.rows().index(row))
+
+    def __getitem__(self, item: int) -> IncomeRecord:
+        return self.__entries[item]
+
+    @property
+    def rows(self) -> Tuple[IncomeRecord, ...]:
+        return tuple(self.__entries)
+
+    def add_row(self, date: datetime, title: str, value: float):
+        self._data.add_row()
+        self.__entries.append(IncomeRecord(date, title, value))
+        self._data.write(-1, 0, date)
+        self._data.set_cell_formatting(self._data.num_rows - 1, 0, "datetime", date_time_format="M/d")
+        self._data.write(-1, 1, title)
+        self._data.write(-1, 2, value)
+        self._data.set_cell_formatting(self._data.num_rows - 1, 2, "currency", currency_code="USD")
+
+    @property
+    def last_date(self) -> datetime:
+        return self.__entries[-1].date if self.__entries else None
+
+
+@dataclass(unsafe_hash=True)
 class Budget:
     _data: Document
     __file_name: str
     __cats: Dict[str, Category] = field(default_factory=dict)
+    __income: Income = field(default=None, init=False)
 
     def __post_init__(self):
         for sheet in self._data.sheets:
+            if self.__income is None and "income" in sheet.name.lower():
+                self.__income = Income(sheet.tables[0])
+                continue
             self.__cats[sheet.name] = Category(sheet)
 
     def __getitem__(self, item: Union[str, Tuple[str]]) -> Union[CategoryTable, None]:
@@ -247,14 +316,24 @@ class Budget:
                 item = item[0]
         return self.__cats[item].main_table if item in self.__cats else None
 
+    @property
+    def income(self) -> Income:
+        return self.__income
+
+    @property
+    def categories(self) -> Dict[str, Category]:
+        return self.__cats
+
     def add_table(self, category: str, tables: List[Tuple[str, float, Optional[float]]]):
         def add_sheet_data(s, init, loan):
             _table: Table = s.tables[-1]
             _table.num_header_cols = 0
             _table.write("B2", "Initial value")
-            _table.write("D2", locale.currency(init))
+            _table.write("D2", init)
+            _table.set_cell_formatting("D2", "currency", currency_code="USD")
             if loan:
-                _table.write("A1", locale.currency(loan))
+                _table.write("A1", loan)
+                _table.set_cell_formatting("A1", "currency", currency_code="USD")
 
         if category in self.__cats:
             sheet: Sheet = [s for s in self._data.sheets if s.name == category][0]
@@ -274,3 +353,4 @@ class Budget:
 
     def export(self, file: str = None):
         self._data.save(file if file is not None else self.__file_name)
+        print("Export complete!")
