@@ -351,6 +351,20 @@ class Budget:
                 add_sheet_data(sheet, init_value, init_loan)
             self.__cats[category] = Category(sheet)
 
+    def search_category(self, keyword: str) -> Union[Tuple[str, str], None]:
+        """
+        Searches budget table for a category/table that matches or contains a provided keyword.
+        Returns the first category and table name if applicable, None if not found.
+        """
+        for category in self.categories.values():
+            for table in category.tables:
+                if keyword.lower() == table.name.lower():
+                    return category.name, table.name
+                for row in table.rows:
+                    if keyword.lower() == row.title.lower():
+                        return category.name, table.name
+        return None
+
     def export(self, file: str = None):
         self._data.save(file if file is not None else self.__file_name)
         print("Export complete!")

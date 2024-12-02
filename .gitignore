@@ -3,3 +3,5 @@ bcrypt
 .idea
 os
 *.numbers
+*.csv
+*.json
